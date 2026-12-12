@@ -4,7 +4,7 @@ Watch two small explorers make decisions in the same world. A is the reference. 
 
 ## Start on Windows
 
-From QwenMotorCircuit in the Round 5 CUDA Python environment, keep your installed PyTorch.
+Use the Round 5 CUDA Python environment and keep your installed PyTorch. From the parent of this checkout, run
 
 ```powershell
 cd LilBud
@@ -13,6 +13,23 @@ python3.13 lilbud.py --policy switch
 ```
 
 Qwen loads before the window opens. This uses the Round 5 checkpoint. For a scripted graphics and physics check without Qwen, install just pygame-ce and run `python3.13 lilbud.py --demo`. The scripts include hand-written routes. Demo scores say nothing about model ability.
+
+## Calibrated controller
+
+The default run applies the following changes to both animals. Add `--raw` to restore the original prompts, first-option tie break and unrestricted scoring. The landing animation stays fixed in both modes. The display labels the active controller. These are assisted decisions, so compare against the raw run before attributing a gain to the model.
+
+* Orchard switch asks for the object's action under the game rules and again with the two assignments reversed. It averages half the difference over both rule orders. This cancels an additive preference for “avoid”. The vote still comes from Qwen. The motor prefixes and intervention point are unchanged. Look in `mode_vote.trials` for all four readings.
+* Flower doors and Reversal score the actual and mirrored layouts while holding memory, any generated plan and head edit fixed. The displayed left-minus-right margin is half the difference of the two margins. The color of the correct answer is never passed to this calculation. Reversal history follows the decisions actually taken.
+* Glass wall and Lock & key show one recent move instead of eight repetitions. The controller excludes forward into an immediately visible obstacle, interaction where nothing can be used, and consecutive waits. With memory enabled it also filters previously tried actions on a repeated view while an untried physical move remains. No route or goal coordinates are supplied. These filters can change the selected move even when the network still favors forward.
+* The step log keeps `raw_scores`, `raw_action`, `excluded`, `tie` and, where applicable, `mirror`. Raw fields refer to the current prompt before filtering or mirror subtraction. Use a separate `--raw` run for the old prompts. Exact ties use the same seeded draw for both animals at a given step. The top token and head norms refer to the actual scene.
+
+Start with these short paired checks inside the checkout.
+
+```powershell
+python3.13 lilbud.py --headless --policy switch --episodes 4
+python3.13 lilbud.py --headless --task 2 --episodes 4
+python3.13 lilbud.py --headless --task 2 --episodes 4 --raw
+```
 
 ## Controls
 

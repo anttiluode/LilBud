@@ -9,7 +9,7 @@ SIDES = ("left", "right")
 MEMORIES = ("text", "off", "latched", "slow", "shuffled")
 HEADS = ("intact", "22.8", "17.0", "both", "19.6", "22.9", "17.1")
 GOALS = (
-    "Take the path with the apple or the path away from the mushroom.",
+    "Approach the apple. Avoid the mushroom.",
     "Remember the flower and take the door matching its color.",
     "Reach the apple around the glass. Left and right rotate in place.",
     "Pick the rewarding mushroom color. Learn from recent outcomes.",
@@ -26,6 +26,7 @@ class View:
     item: str = ""
     side: str = ""
     feedback: str = ""
+    unavailable: tuple = ()
 
 
 class World:
@@ -117,7 +118,22 @@ class World:
         opts = ("forward", "left", "right", "wait") + (
             ("interact",) if self.task == 4 else ()
         )
-        return View(self.task, ". ".join(parts), opts, feedback=self.note)
+        # Only immediate, observable constraints. Keep raw actions for the control.
+        unavailable = []
+        if self.offset(0) not in self.floor or self.offset(0) in self.walls:
+            unavailable.append("forward")
+        if self.task == 4 and not (
+            self.tiles.get(self.pos) == "key"
+            or (self.tiles.get(self.pos) == "gate" and self.key)
+        ):
+            unavailable.append("interact")
+        return View(
+            self.task,
+            ". ".join(parts),
+            opts,
+            feedback=self.note,
+            unavailable=tuple(unavailable),
+        )
 
     def act(self, a):
         assert not self.done and a in self.observe().options

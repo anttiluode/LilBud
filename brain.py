@@ -18,8 +18,9 @@ class Mind:
         self.cue = ""
         self.state = None
         self.actions = []
+        self.tried = {}
 
-    def remember(self, v, mode):
+    def remember(self, v, mode, raw=False):
         if v.task == 1 and v.cue and mode != "off":
             self.cue = v.cue
         if mode == "off":
@@ -28,7 +29,9 @@ class Mind:
             return self.cue if mode == "text" else ""
         if v.task == 3:
             return ", ".join(self.outcomes[-4:])
-        return ", ".join(self.actions[-8:])
+        if raw:
+            return ", ".join(self.actions[-8:])
+        return "Last move: " + self.actions[-1] if self.actions else ""
 
 
 def demo(v, m, mode, seed, ep):
@@ -69,6 +72,39 @@ def demo(v, m, mode, seed, ep):
             "interact",
         ][len(m.actions)]
     return dict(action=a, thought="Scripted demonstration", memory=mem)
+
+
+LEGACY_GOAL = "Take the path with the apple or the path away from the mushroom."
+
+
+def choose(result, rng, excluded=()):
+    scores = result["scores"]
+    available = [a for a in scores if a not in excluded]
+    best = max(scores[a] for a in available)
+    ties = [a for a in available if scores[a] == best]
+    result.update(action=rng.choice(ties), tie=len(ties) > 1, excluded=list(excluded))
+
+
+def contrast(actual, control, options):
+    # A constant answer preference cancels. Scores retain half the paired margin.
+    return {a: (actual[a] - control[a]) / 2 for a in options}
+
+
+def mirrored(scene):
+    left, right = scene.removeprefix("Left: ").removesuffix(".").split(". Right: ")
+    return f"Left: {right}. Right: {left}."
+
+
+def navigation_filter(v, m, mode):
+    excluded = list(v.unavailable)
+    if v.feedback == "wait":
+        excluded.append("wait")
+    if mode != "off":
+        tried = m.tried.get(v.scene, set())
+        # On revisiting the identical view, try an unused physical move before repeating.
+        if any(a not in tried and a not in excluded and a != "wait" for a in v.options):
+            excluded.extend(a for a in v.options if a in tried and a not in excluded)
+    return excluded
 
 
 class Brain:
@@ -177,9 +213,46 @@ class Brain:
                 capture["raw"],
             )
 
-    def decide(self, v, m, mode, edit, policy, think, seed, ep):
-        mem = m.remember(v, mode)
-        prompt = f'{GOALS[v.task]}\n{v.scene}\nLast result: {v.feedback or "none"}. Memory: {mem or "none"}.'
+    def vote(self, v, thought, rng):
+        # Same noun in the query, rule binding reversed in the control. Cross
+        # both noun orders so the nearer rule cannot determine the choice.
+        options = ("approach", "avoid")
+        trials = []
+        for order in (("apple", "mushroom"), ("mushroom", "apple")):
+            for reverse in (False, True):
+                rules = dict(
+                    zip(("apple", "mushroom"), options[::-1] if reverse else options)
+                )
+                table = "\n".join(f"{noun}: {rules[noun]}" for noun in order)
+                prompt = f"Use this game rule to name the action for the object.\n{table}\n{v.scene}"
+                if thought:
+                    prompt += "\nPlan: " + thought
+                prefix = v.item + ":"
+                result, _ = self.read(self.ids(prompt, prefix), options)
+                trials.append(
+                    dict(result, prompt=prompt, prefix=prefix, reverse=reverse)
+                )
+        scores = {
+            a: sum((-1 if r["reverse"] else 1) * r["scores"][a] for r in trials) / 4
+            for a in options
+        }
+        vote = dict(scores=scores, trials=trials)
+        choose(vote, rng)
+        return vote
+
+    def decide(self, v, m, mode, edit, policy, think, seed, ep, raw=False):
+        mem = m.remember(v, mode, raw)
+        rng = random.Random(f"{seed}/{ep}/{len(m.actions)}")
+        goal = LEGACY_GOAL if raw and v.task == 0 else GOALS[v.task]
+        prompt = f'{goal}\n{v.scene}\nLast result: {v.feedback or "none"}. Memory: {mem or "none"}.'
+        if not raw and v.task == 0:
+            prompt = f"{goal}\n{v.scene}"
+        if not raw and v.task in (2, 4):
+            prompt = f"{goal}\n{v.scene}\nPrevious result: {v.feedback}."
+            if mem and v.feedback != m.actions[-1]:
+                prompt += " " + mem + "."
+            if v.unavailable:
+                prompt += " Unavailable: " + ", ".join(v.unavailable) + "."
         thought = ""
         if think and len(v.options) > 1:
             x = self.ids(prompt + " Give a very short plan.")
@@ -198,10 +271,13 @@ class Brain:
         mode_result = None
         prefix = ""
         if policy == "switch" and v.task == 0:
-            mode_result, _ = self.read(
-                self.ids(prompt + " Choose approach or avoid. One word."),
-                ("approach", "avoid"),
-            )
+            if raw:
+                mode_result, _ = self.read(
+                    self.ids(prompt + " Choose approach or avoid. One word."),
+                    ("approach", "avoid"),
+                )
+            else:
+                mode_result = self.vote(v, thought, rng)
             word = "toward" if mode_result["action"] == "approach" else "to"
             prompt = f"{v.scene} Which way must I turn to face the {v.item}? Explain briefly, then finish with a separate line saying Final: left or Final: right."
             prefix = f"To face the {v.item}, I must turn {word} the"
@@ -231,7 +307,23 @@ class Brain:
                 # Blend in the current corridor representation relative to the same neutral anchor.
                 m.state = 0.85 * m.state + 0.15 * (encode(v.scene) - encode("unknown"))
         push = m.state if vector and len(v.options) > 1 else None
-        result, raw = self.read(self.ids(prompt, prefix), v.options, edit, push)
+        result, _ = self.read(self.ids(prompt, prefix), v.options, edit, push)
+        result["raw_scores"] = result["scores"].copy()
+        result["raw_action"] = result["action"]
+        if not raw:
+            excluded = []
+            if v.task in (1, 3) and v.options == SIDES:
+                swapped = prompt.replace(v.scene, mirrored(v.scene), 1)
+                other, _ = self.read(self.ids(swapped, prefix), v.options, edit, push)
+                result["mirror"] = dict(other, prompt=swapped)
+                result["scores"] = contrast(
+                    result["scores"], other["scores"], v.options
+                )
+            elif v.task in (2, 4):
+                excluded = navigation_filter(v, m, mode)
+            choose(result, rng, excluded)
+            if v.task in (2, 4) and mode != "off":
+                m.tried.setdefault(v.scene, set()).add(result["action"])
         result.update(
             memory=mem,
             thought=thought,

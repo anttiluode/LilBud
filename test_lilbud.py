@@ -14,6 +14,7 @@ def trial(task, brain=None):
         base_memory="text",
         policy="direct",
         think=False,
+        raw=False,
         demo=brain is None,
     )
     return Run(a, brain, io.StringIO())
@@ -56,6 +57,85 @@ class Tests(unittest.TestCase):
             g.draw(s, run)
             if t == 1:
                 self.assertEqual(run.worlds[0].done, True)
+
+    def test_door_bias(self):
+        # Recorded margins, rounded. Both raw layouts strongly favor left.
+        class Playback(Brain):
+            def __init__(self):
+                pass
+
+            def ids(self, prompt, prefix=""):
+                return prompt
+
+            def read(self, x, options, edit, push):
+                a, b = (6.328, 3.635) if "Memory: red." in x else (3.412, 7.624)
+                score = a if "Left: red" in x else b
+                return dict(scores=dict(left=score, right=0), action="left"), None
+
+        for ep in range(4):
+            w = World(1, 17, ep)
+            m = Mind()
+            for _ in range(4):
+                m.remember(w.observe(), "text")
+                w.act("forward")
+            r = Playback().decide(
+                w.observe(), m, "text", "intact", "direct", False, 17, ep
+            )
+            self.assertEqual(r["raw_action"], "left")
+            w.act(r["action"])
+            self.assertTrue(w.win)
+
+    def test_vote_counterbalances_rules(self):
+        class Biased(Brain):
+            def __init__(self):
+                pass
+
+            def ids(self, prompt, prefix=""):
+                return prompt, prefix
+
+            def read(self, x, options, *args):
+                prompt, prefix = x
+                if options[0] == "approach":
+                    score = 2 if prefix + " approach" in prompt else -2
+                    return (
+                        dict(scores=dict(approach=score, avoid=18), action="avoid"),
+                        None,
+                    )
+                return dict(scores=dict(left=1, right=0), action="left"), None
+
+        for ep in range(4):
+            v = World(0, 17, ep).observe()
+
+            def decision(raw):
+                return Biased().decide(
+                    v, Mind(), "text", "intact", "switch", False, 17, ep, raw
+                )
+
+            r = decision(False)
+            self.assertEqual("toward" in r["prefix"], v.item == "apple")
+            self.assertEqual(len(r["mode_vote"]["trials"]), 4)
+            self.assertEqual(decision(True)["mode_vote"]["action"], "avoid")
+
+    def test_obstacle_and_interaction_filters(self):
+        from brain import navigation_filter
+
+        m = Mind()
+        w = World(2, 17, 0)
+        w.act("forward")
+        v = w.observe()
+        self.assertIn("forward", navigation_filter(v, m, "text"))
+        m.tried[v.scene] = {"left"}
+        self.assertIn("left", navigation_filter(v, m, "text"))
+        self.assertNotIn("left", navigation_filter(v, m, "off"))
+        w = World(4, 17, 0)
+        self.assertIn("interact", w.observe().unavailable)
+        for a in ("forward", w.side, "forward", "forward", "forward"):
+            w.act(a)
+        self.assertNotIn("interact", w.observe().unavailable)
+        w.act("interact")
+        self.assertTrue(w.key)
+        m.actions = ["forward"] * 8
+        self.assertEqual(m.remember(v, "text").count("forward"), 1)
 
     def test_hooks(self):
         import torch

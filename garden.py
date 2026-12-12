@@ -65,6 +65,8 @@ def draw(s, run, paused=False, busy=False, delay=900):
         19,
         DIM,
     )
+    if not run.args.demo:
+        txt(532, 30, "RAW" if run.args.raw else "CALIBRATED", 19, GOLD)
     txt(785, 30, "PAIR  %03d     SEED  %d" % (run.ep + 1, run.args.seed), 20)
     dot(1000, 36, 5, GOLD if paused else MINT)
     txt(
@@ -162,9 +164,7 @@ def draw(s, run, paused=False, busy=False, delay=900):
             old_x, old_y = xy(w.trail[-2])
             u = round(old_x + (u - old_x) * progress)
             v = round(old_y + (v - old_y) * progress)
-        if w.done:
-            v += round(34 * progress)
-        bob = int(2 * math.sin(ticks / 275))
+        bob = 0 if w.done else int(2 * math.sin(ticks / 275))
         pg.draw.ellipse(s, INK, (u - 17, v + 10, 34, 9))
         v += bob
         dot(u - 8, v + 11, 5, accent)
@@ -177,6 +177,8 @@ def draw(s, run, paused=False, busy=False, delay=900):
         dot(u + 22 * dx, v + 22 * dy, 3, WHITE)
         txt(x + 24, 215, "NESW"[w.heading] + "   /   " + str(w.steps) + " steps", 18)
         if w.done:
+            if w.pos in w.tiles:
+                item(u, v - 33, w.tiles[w.pos])
             txt(
                 x + 208,
                 221,
@@ -191,6 +193,10 @@ def draw(s, run, paused=False, busy=False, delay=900):
         txt(x + 18, 586, "MOVE", 17, accent)
         txt(x + 78, 582, r.get("action", "Ready").upper(), 23)
         scores = r.get("scores", {})
+        if r.get("tie"):
+            txt(x + 145, 586, "TIE", 16, GOLD)
+        if r.get("excluded"):
+            txt(x + 18, 659, "Filtered: " + ", ".join(r["excluded"]), 16, GOLD)
         if scores:
             txt(
                 x + 200,
@@ -218,7 +224,9 @@ def draw(s, run, paused=False, busy=False, delay=900):
         plan = (r.get("thought") or "No plan") + (
             "  /  " + vote["action"] if vote else ""
         )
-        for j, line in enumerate(textwrap.wrap(plan, 72)[:2]):
+        for j, line in enumerate(
+            textwrap.wrap(plan, 72)[: 1 if r.get("excluded") else 2]
+        ):
             txt(x + 18, 637 + j * 16, line, 18)
         if vote:
             txt(

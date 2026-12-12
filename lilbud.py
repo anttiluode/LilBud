@@ -58,6 +58,7 @@ class Run:
                     self.args.think,
                     self.args.seed,
                     self.ep,
+                    raw=self.args.raw,
                 )
             else:
                 result = demo(v, m, mode, self.args.seed, self.ep)
@@ -125,6 +126,11 @@ def main():
     p.add_argument("--base-memory", choices=MEMORIES, default="text")
     p.add_argument("--memory", choices=MEMORIES, default="text")
     p.add_argument("--policy", choices=["direct", "switch"], default="direct")
+    p.add_argument(
+        "--raw",
+        action="store_true",
+        help="replay original prompts and unrestricted action scoring",
+    )
     p.add_argument("--think", action="store_true")
     args = p.parse_args()
     if args.episodes < 1:
